@@ -6180,6 +6180,10 @@ class IPCHandlers {
       });
     });
 
+    ipcMain.handle("live-edit-focus", (_event, active, restoreTarget) =>
+      this.windowManager.setLiveEditActive(active === true, restoreTarget === true)
+    );
+
     ipcMain.handle("paste-text", async (event, text, options) => {
       // An onboarding demo already puts the transcript in its own textarea from
       // the demo event, and that textarea is what has focus — pasting on top of
