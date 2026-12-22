@@ -1483,6 +1483,8 @@ export interface SettingsState
   annotateTargetByContext: Record<string, string>;
   emailDraftTarget: EmailDraftTargetSetting;
   defaultSummaryTemplateId: string;
+  /** "auto" (the material's language) or a language registry code. */
+  noteSummaryLanguage: string;
   toneStyleEnabled: boolean;
   toneStyles: ToneStyles;
   appDictationRules: AppDictationRule[];
@@ -1525,6 +1527,7 @@ export interface SettingsState
   setAppDictationRules: (rules: AppDictationRule[]) => void;
   setEmailDraftTarget: (value: EmailDraftTargetSetting) => void;
   setDefaultSummaryTemplateId: (clientId: string) => void;
+  setNoteSummaryLanguage: (value: string) => void;
   setUseDictationAgentVisionModel: (value: boolean) => void;
   setDictationAgentVisionProvider: (value: string) => void;
   setDictationAgentVisionModel: (value: string) => void;
@@ -2583,6 +2586,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   annotateTargetByContext: parseAnnotateTargetByContext(readString("annotateTargetByContext", "")),
   emailDraftTarget: normalizeEmailDraftTarget(readString("emailDraftTarget", "auto")),
   defaultSummaryTemplateId: readString("defaultSummaryTemplateId", GENERATE_NOTES_KEY),
+  noteSummaryLanguage: readString("noteSummaryLanguage", "auto"),
   toneStyleEnabled: readBoolean("toneStyleEnabled", false),
   toneStyles: normalizeToneStyles(readString("toneStyles", "")),
   appDictationRules: normalizeAppRules(readString("appDictationRules", "[]")),
@@ -2664,6 +2668,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   },
   setEmailDraftTarget: createStringSetter("emailDraftTarget"),
   setDefaultSummaryTemplateId: createStringSetter("defaultSummaryTemplateId"),
+  setNoteSummaryLanguage: createStringSetter("noteSummaryLanguage"),
   setToneStyleEnabled: createBooleanSetter("toneStyleEnabled"),
   setToneStyles: (styles) => {
     if (isBrowser) localStorage.setItem("toneStyles", JSON.stringify(styles));
