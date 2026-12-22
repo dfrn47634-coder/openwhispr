@@ -86,6 +86,9 @@ const mockNotesById = new Map<number, Record<string, unknown>>();
 const mockSegmentsByNoteId = new Map<number, Array<Record<string, unknown>>>();
 let mockNextNoteId = 40;
 
+jest.mock('@/lib/dictationHints', () => ({
+  buildDictationHintTiers: jest.fn(() => [[], [], []]),
+}));
 jest.mock('@/data', () => ({
   notesRepository: {
     getPrivateFolders: jest.fn(() => [

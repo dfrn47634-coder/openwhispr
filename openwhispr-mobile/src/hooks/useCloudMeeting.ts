@@ -16,6 +16,7 @@ import {
   type MeetingStartFailure,
 } from '@/lib/notes/meetingCapture';
 import { reportCaptureInterrupted, reportSessionEnded } from '@/lib/meetingCaptureTelemetry';
+import { isMeetingLimitError } from '@/lib/notes/meetingLimit';
 import { WAV_HEADER_BYTES } from '@/lib/notes/wavRange';
 import { createMeetingHallucinationGuard } from '@/lib/notes/meetingHallucinationFilter';
 
@@ -89,9 +90,11 @@ export function useCloudMeeting({
   enabled,
   retained = true,
   language,
+  spokenLanguages,
   keyterms,
   recordingUri,
   onUtterance,
+  onPlanLimitReached,
 }: {
   enabled: boolean;
   /**
@@ -101,10 +104,14 @@ export function useCloudMeeting({
    */
   retained?: boolean;
   language?: string;
+  /** The user's languages, which the hallucination guard goes by when no single one is set. */
+  spokenLanguages?: readonly string[];
   keyterms?: string[];
   /** Where the capture module also writes the meeting's audio; none means no recording. */
   recordingUri?: string;
   onUtterance?: (utterance: RealtimeUtterance, index: number, capturedMs: number) => void;
+  /** The live stream ended because the plan's monthly meeting hours are used up. */
+  onPlanLimitReached?: () => void;
 }): CloudMeeting {
   const [initial] = useState(() => initialCloudMeetingSession(Date.now()));
   const [started, setStarted] = useState(initial.started);
@@ -191,6 +198,8 @@ export function useCloudMeeting({
   const connectedRef = useRef(true);
   const onUtteranceRef = useRef(onUtterance);
   onUtteranceRef.current = onUtterance;
+  const onPlanLimitReachedRef = useRef(onPlanLimitReached);
+  onPlanLimitReachedRef.current = onPlanLimitReached;
   const droppedItemIdsRef = useRef<Set<string>>(new Set());
   const trimmedTextsRef = useRef<Map<string, string>>(new Map());
 
@@ -257,7 +266,11 @@ export function useCloudMeeting({
         dictionaryTerms = undefined;
       }
     }
-    const hallucinationGuard = createMeetingHallucinationGuard({ language, dictionaryTerms });
+    const hallucinationGuard = createMeetingHallucinationGuard({
+      language,
+      spokenLanguages,
+      dictionaryTerms,
+    });
     const start = startRealtimeMeetingWs(
       {
         language,
@@ -311,6 +324,7 @@ export function useCloudMeeting({
         },
         onStreamEnded: ({ error: endError, capturing: keepsRecording, refusedStart }) => {
           if (!isLive()) return;
+          if (isMeetingLimitError(endError)) onPlanLimitReachedRef.current?.();
           // The org refused the meeting before any token: refused like a start the mic refused.
           if (refusedStart) {
             failStart(endError);
@@ -380,7 +394,7 @@ export function useCloudMeeting({
       void sessionRef.current?.stop();
       sessionRef.current = null;
     };
-    // Start once when enabled; language is captured at start and never re-triggers.
+    // Start once when enabled; the languages are captured at start and never re-trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled]);
 
@@ -459,7 +473,12 @@ export function useCloudMeeting({
       const filteredUtterances = session
         .utterances()
         .filter((u) => !droppedIds.has(u.itemId))
-        .map((u) => (trimmedTexts.has(u.itemId) ? { ...u, text: trimmedTexts.get(u.itemId)! } : u));
+        // A trimmed turn's times still span the words that were cut.
+        .map((u) =>
+          trimmedTexts.has(u.itemId)
+            ? { ...u, text: trimmedTexts.get(u.itemId)!, timingEstimated: true }
+            : u,
+        );
       return {
         utterances: filteredUtterances,
         droppedWindows: session.droppedWindows(),

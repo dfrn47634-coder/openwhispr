@@ -154,7 +154,8 @@ export async function backfillDroppedAudio(
 /**
  * Live and backfilled segments in spoken order. A backfilled piece whose exact window a row
  * already holds was merged by an earlier run that died before it could record so, and is left
- * out. That row may carry a speaker by now, but the speaker pass never moves a row's times.
+ * out. That row may carry a speaker by now, but its times are the same: the speaker pass splits
+ * only a live turn with measured speech, never a backfilled piece, whose times are a window.
  */
 export function mergeTranscript(
   live: CloudMeetingSegment[],
@@ -269,13 +270,19 @@ export const isDeviceOnline = (): Promise<boolean> =>
     () => true,
   );
 
+export interface RecordingTranscript {
+  segments: CloudMeetingSegment[];
+  /** Each segment is a phrase the server timed, not a stretch of the recording holding several. */
+  utteranceTimed: boolean;
+}
+
 /** Transcribes a whole meeting recording through the cloud; rejects when the cloud can't be reached. */
 export async function transcribeRecordingToSegments(
   recordingUri: string,
   language: string | undefined,
-): Promise<CloudMeetingSegment[]> {
+): Promise<RecordingTranscript> {
   const response = await cloudTranscribe(recordingUri, language);
-  if (!response) return [];
+  if (!response) return { segments: [], utteranceTimed: false };
   const languages = language && language !== 'auto' ? [language] : [];
   const hasRawSegments = (response.segments ?? []).some(
     (seg) => typeof seg?.text === 'string' && seg.text.trim().length > 0,
@@ -296,17 +303,27 @@ export async function transcribeRecordingToSegments(
       (segment): segment is { text: string; startMs: number; endMs: number } => segment !== null,
     );
   if (hasRawSegments) {
-    return timed.map((segment, index) => ({ ...segment, speakerLabel: null, sortOrder: index }));
+    return {
+      segments: timed.map((segment, index) => ({
+        ...segment,
+        speakerLabel: null,
+        sortOrder: index,
+      })),
+      utteranceTimed: response.segmentGranularity === 'utterance' && timed.length > 0,
+    };
   }
   const decision = evaluateMeetingTranscript(response.text, { languages });
-  if (decision.action === 'drop') return [];
-  return [
-    {
-      text: decision.text,
-      startMs: 0,
-      endMs: (await recordingDurationMs(recordingUri)) ?? 0,
-      speakerLabel: null,
-      sortOrder: 0,
-    },
-  ];
+  if (decision.action === 'drop') return { segments: [], utteranceTimed: false };
+  return {
+    segments: [
+      {
+        text: decision.text,
+        startMs: 0,
+        endMs: (await recordingDurationMs(recordingUri)) ?? 0,
+        speakerLabel: null,
+        sortOrder: 0,
+      },
+    ],
+    utteranceTimed: false,
+  };
 }
