@@ -652,6 +652,424 @@ for (const source of ["rag", "open-note", "container"]) {
   }
 }
 
+test("standalone assistant calculations skip library retrieval but note questions keep it", async (t) => {
+  const queries = [];
+  const note = { id: 7, space_id: 1, title: "Planning", content: "LIBRARY_MARKER" };
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent" },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async (query) => {
+        queries.push(query);
+        return [note];
+      },
+      getNote: async () => note,
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+  });
+  const requests = [];
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
+    requests.push(
+      messages
+        .slice(1)
+        .map((message) => message.content)
+        .join(" ")
+    );
+    yield { type: "content", text: "Answer" };
+  });
+  const fromNotes = "What is 2 plus 3 in my planning notes?";
+  for (const question of [
+    "What is 2 plus 3?",
+    "12 × 4",
+    "What’s seven times eight?",
+    "What is 2 - 3?",
+    "What is 2-3?",
+    "12 / 4",
+    "What's twenty-three plus eleven, please?",
+    "Twenty-three.",
+    fromNotes,
+  ]) {
+    await fixture.engine.send(question, [
+      { id: "u1", role: "user", content: "What is the capital of Japan?" },
+      { id: "a1", role: "assistant", content: "Tokyo." },
+      { id: "u2", role: "user", content: question },
+    ]);
+  }
+  assert.deepEqual(queries, ["Twenty-three.", fromNotes]);
+  assert.match(requests[0], /What is 2 plus 3/);
+  for (const request of requests.slice(0, -2)) {
+    assert.doesNotMatch(request, /LIBRARY_MARKER|Tokyo/);
+  }
+  assert.match(requests.at(-2), /LIBRARY_MARKER/);
+  assert.match(requests.at(-1), /LIBRARY_MARKER/);
+  assert.match(requests.at(-1), /Tokyo/);
+
+  for (const [prompt, reply] of [
+    ["Which day?", "12/4"],
+    ["What was the score?", "3-2."],
+  ]) {
+    await fixture.engine.send(reply, [
+      { id: "u1", role: "user", content: "Help me fill in the form." },
+      { id: "a1", role: "assistant", content: prompt },
+      { id: "u2", role: "user", content: reply },
+    ]);
+    assert.ok(requests.at(-1).includes(prompt), reply);
+  }
+
+  await fixture.engine.send("Now add eleven to that number.", [
+    { id: "u1", role: "user", content: "What is seven times eight?" },
+    { id: "a1", role: "assistant", content: "Fifty-six." },
+    { id: "u2", role: "user", content: "Now add eleven to that number." },
+  ]);
+  assert.match(requests.at(-1), /Fifty-six/);
+
+  const spoken = [];
+  const voice = {
+    replyLanguage: "en",
+    speech: { onText: (text) => spoken.push(text), onEnd() {} },
+  };
+  const first = { id: "v1", role: "user", content: "What is ninety divided by fifteen?" };
+  const follow = { id: "v2", role: "user", content: "Now add eleven to that number." };
+  const count = requests.length;
+  const delivered = [];
+  await fixture.engine.send(first.content, [first], {
+    voice,
+    plainTextResponse: true,
+    onComplete: (result) => delivered.push(result.onlyRead),
+  });
+  assert.deepEqual(delivered, [true]);
+  const prior = fixture.messages().at(-1);
+  await fixture.engine.send(follow.content, [first, prior, follow], { voice });
+  assert.deepEqual(spoken, ["The answer is 6.", "The answer is 17."]);
+  assert.equal(requests.length, count);
+  const garbled = { id: "v3", role: "user", content: "Now add a live into that number." };
+  await fixture.engine.send(
+    garbled.content,
+    [first, prior, follow, fixture.messages().at(-1), garbled],
+    {
+      voice,
+      plainTextResponse: true,
+      onComplete: (result) => delivered.push(result.onlyRead),
+    }
+  );
+  assert.match(spoken.at(-1), /repeat the calculation/);
+  assert.deepEqual(delivered, [true, false]);
+  assert.equal(requests.length, count);
+  await fixture.engine.send(follow.content, [first, prior, follow], { voice });
+  assert.equal(requests.length, count + 1, "a stale number must go through the model");
+});
+
+test("offline voice asks for a missing spelling and answers the correction without stale context", async (t) => {
+  const searches = [];
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent" },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async (query) => {
+        searches.push(query);
+        return [];
+      },
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+  });
+  const prompts = [];
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
+    prompts.push(messages.slice(1).map((message) => message.content));
+    yield { type: "content", text: "Model answer" };
+  });
+  const history = [
+    { id: "u1", role: "user", content: "What is our release called?" },
+    { id: "a1", role: "assistant", content: "Project Mira." },
+  ];
+  const spoken = [];
+  async function ask(text, replyLanguage = "en") {
+    history.push({ id: crypto.randomUUID(), role: "user", content: text });
+    await fixture.engine.send(text, history, {
+      voice: { replyLanguage, speech: { onText: (line) => spoken.push(line), onEnd() {} } },
+    });
+    history.push(fixture.messages().at(-1));
+  }
+
+  await ask("Explain what Raji means in one sentence.");
+  assert.match(spoken.at(-1), /spell it/);
+  assert.equal(prompts.length, 0);
+  await ask("R. A. G.");
+  assert.deepEqual(prompts.at(-1), ["What does RAG mean in one sentence?"]);
+  assert.equal(history.at(-2).content, "R. A. G.");
+  await ask("What does API stand for?");
+  assert.deepEqual(prompts.at(-1), ["What does API stand for?"]);
+  await ask("Define inertia.");
+  assert.deepEqual(prompts.at(-1), ["Define inertia."]);
+  const beforeRetries = prompts.length;
+  await ask("What does a PI stand for?");
+  assert.match(spoken.at(-1), /spell it/);
+  await ask("I mean PI.");
+  assert.match(spoken.at(-1), /two letters/);
+  await ask("R8.");
+  assert.match(spoken.at(-1), /one word per letter/);
+  await ask("Also Papa India.");
+  assert.match(spoken.at(-1), /one word per letter/);
+  assert.equal(prompts.length, beforeRetries);
+  await ask("Alpha Papa India.");
+  assert.deepEqual(prompts.at(-1), ["What does API stand for?"]);
+  assert.equal(history.at(-2).content, "Alpha Papa India.");
+  assert.deepEqual(searches, []);
+
+  for (const question of [
+    "What does Mira mean?",
+    "What does that mean?",
+    "What does API mean in my notes?",
+    "What does Java mean in programming?",
+  ]) {
+    await ask(question);
+    assert.equal(searches.at(-1), question);
+    assert.ok(prompts.at(-1).includes("Project Mira."));
+  }
+  await ask("What does Zyrk mean?", "es");
+  assert.equal(spoken.at(-1), "Model answer");
+  await ask("What does Pavo mean?");
+  assert.match(spoken.at(-1), /spell it/);
+  await ask("I meant the constellation.");
+  assert.match(prompts.at(-1).join(" "), /Pavo/);
+});
+
+test("offline questions use matching snippets without sending the clock as evidence", async (t) => {
+  const notes = [
+    { id: 7, space_id: 1, title: "Picnic", content: "Bring apples." },
+    { id: 8, space_id: 1, title: "Lighthouse", content: "The door is blue." },
+    { id: 9, space_id: 1, title: "Warehouse", content: "The roof is red." },
+    { id: 10, space_id: 2, title: "Lighthouse", content: "The roof is green." },
+    {
+      id: 11,
+      space_id: 1,
+      title: "Spring Forum",
+      content: "The opening speaker is Sam. The annual picnic has a closing speaker called Mo.",
+    },
+    {
+      id: 12,
+      space_id: 1,
+      title: "Maintenance",
+      content: "The lighthouse door is blue. The warehouse roof is red.",
+    },
+  ];
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent" },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async (query) => (query.includes("missing") ? [] : notes),
+      getNote: async (id) => notes.find((note) => note.id === id),
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+  });
+  const prompts = [];
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
+    prompts.push(messages.map((message) => message.content).join("\n"));
+    yield { type: "content", text: "Model answer" };
+  });
+  const spoken = [];
+  const voice = {
+    replyLanguage: "en",
+    speech: { onText: (text) => spoken.push(text), onEnd() {} },
+  };
+  const send = async (content, options = { voice }) => {
+    await fixture.engine.send(
+      content,
+      [
+        { id: "previous", role: "user", content: "What color is the house?" },
+        { id: "reply", role: "assistant", content: "The house is purple." },
+        { id: crypto.randomUUID(), role: "user", content },
+      ],
+      options
+    );
+    return fixture.messages().at(-1).content;
+  };
+  for (const question of [
+    "According to my notes, what is the cost of the picnic?",
+    "What does my picnic note say?",
+  ]) {
+    await send(question);
+    assert.match(prompts.at(-1), /Bring apples\.[^]*<\/library_notes>[^]*Question:/);
+    assert.doesNotMatch(prompts.at(-1), /get_note|Current local date/);
+  }
+  assert.match(await send("In my notes, what is missing?"), /matching note/);
+  for (const question of [
+    "In my notes, what is the color of the lighthouse roof?",
+    "What color is the roof of the lighthouse in my notes?",
+    "According to my notes, what color is the lighthouse's roof?",
+    "From my notes, how much did we pay for the picnic shelter?",
+    "In my notes, who is the closing speaker at the Spring Forum?",
+  ]) {
+    const reply = await send(question);
+    assert.match(reply, /couldn't verify/, question);
+    assert.equal(spoken.at(-1), reply);
+  }
+  assert.equal(prompts.length, 2);
+  await send("In my notes, what color is the lighthouse door?");
+  assert.match(prompts.at(-1), /door is blue/);
+  assert.doesNotMatch(prompts.at(-1), /roof|apples|purple/);
+  await send("In my notes, who is the opening speaker at the Spring Forum?");
+  assert.match(prompts.at(-1), /speaker is Sam/);
+  assert.doesNotMatch(prompts.at(-1), /door|roof|purple|called Mo/);
+  for (const question of [
+    "In my notes, when was the lighthouse built?",
+    "In my notes, what is the picnic for?",
+    "In my notes, what color are the door and roof?",
+    "In my notes, who is responsible for the budget?",
+    "In my notes, where do we go for the first time?",
+    "According to my notes, what day is the train leaving?",
+    "In my notes, how much is the house worth?",
+  ]) {
+    assert.equal(await send(question), "Model answer");
+    assert.match(prompts.at(-1), /door is blue/);
+    assert.match(prompts.at(-1), /roof is red/);
+    assert.match(prompts.at(-1), /purple/);
+    assert.doesNotMatch(prompts.at(-1), /green/);
+  }
+  const question = "In my notes, when is the picnic?";
+  for (const [text, options] of [
+    [question, {}],
+    [question, { voice, plainTextResponse: true }],
+    ["In my notes, is the picnic tomorrow?"],
+    ["How do I export my notes?"],
+  ]) {
+    await send(text, options);
+    assert.match(prompts.at(-1), /Current local date/);
+  }
+});
+
+test("a tool-free call gives specific limits without speaking or pasting guesses", async (t) => {
+  const note = { id: 3, space_id: 1, title: "Meeting", content: "NOTE_EVIDENCE" };
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent" },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async (query) => (query.includes("meeting") ? [note] : []),
+      getNote: async () => note,
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+  });
+  const requests = [];
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
+    requests.push(messages.at(-1).content);
+    yield { type: "content", text: "Model answer" };
+  });
+  const history = [];
+  const speak = async (text, expected) => {
+    const spoken = [];
+    const outcomes = [];
+    const delivered = [];
+    history.push({ id: crypto.randomUUID(), role: "user", content: text });
+    await fixture.engine.send(text, history, {
+      plainTextResponse: true,
+      onComplete: (r) => delivered.push(r.onlyRead),
+      voice: {
+        replyLanguage: "en",
+        speech: {
+          onText: (line) => spoken.push(line),
+          onEnd: (status) => outcomes.push(status),
+        },
+      },
+    });
+    const reply = fixture.messages().at(-1);
+    history.push(reply);
+    assert.match(reply.content, expected, text);
+    assert.deepEqual(spoken, [reply.content]);
+    assert.deepEqual(outcomes, ["complete"]);
+    assert.equal(fixture.writes.at(-1), reply.content);
+    assert.deepEqual(delivered, [false]);
+  };
+  for (const [text, expected] of [
+    ["What's on my calendar tomorrow?", /calendar/i],
+    ["When am I free on Thursday afternoon?", /calendar/i],
+    ["What is my next meeting?", /calendar/i],
+    ["What time is my next appointment tomorrow?", /calendar/i],
+    ["Could you tell me when my next meeting is?", /calendar/i],
+    ["Do I have any events today?", /calendar/i],
+    ["What emails have I received today?", /email/i],
+    ["Can you check my inbox?", /email/i],
+    ["Find my notes about quarterly revenue.", /matching note/i],
+    ["Make a note to call the dentist on Friday.", /notes/i],
+    ["Actually, make that Thursday instead.", /notes/i],
+    ["Please, make a note to call Eric.", /notes/i],
+    ["Add a note to call Eric.", /notes/i],
+    ["Add Kubernetes to my dictionary.", /dictionary/i],
+    ["Copy hello to my clipboard.", /clipboard/i],
+    ["Read back my standup snippet.", /snippet/i],
+    ["readback my standup snippet", /snippet/i],
+    ["Red back my standup snippet.", /snippet/i],
+    ["RID back my standup snippet.", /snippet/i],
+    ["What does my standup snippet say?", /snippet/i],
+    ["What's in my saved snippets?", /snippet/i],
+    ["What's the latest news on Artemis?", /web/i],
+    ["What's the weather in Tokyo right now?", /web/i],
+    ["What’s the weather like in Berlin?", /web/i],
+    ["Can you tell me what the weather is like in Tokyo?", /web/i],
+    ["What's the weather in my city?", /web/i],
+    ["What's in the news today?", /web/i],
+    ["What is the current stock price of Apple?", /web/i],
+    ["Thanks, that's all for now.", /welcome/i],
+  ]) {
+    await speak(text, expected);
+  }
+  assert.deepEqual(requests, []);
+  for (const text of [
+    "Write a poem about the weather.",
+    "What is a weather forecast?",
+    "What is the temperature in Fahrenheit if it is 20 degrees Celsius?",
+    "What is the forecast for our project?",
+    "Thanks, can you explain that?",
+    "What affects the weather?",
+    "What is breaking news coverage?",
+    "Am I free to quote this?",
+    "What is the weather usually like in summer?",
+    "What is the latest news in my notes?",
+    "What is the latest news in my meeting notes?",
+    "What emails did I get according to the transcript?",
+    "Read my email draft out loud.",
+    "What does my snippet say about the meeting in my notes?",
+    "How do I connect my calendar?",
+    "What is the capital of Australia?",
+  ]) {
+    await speak(text, /Model answer/);
+  }
+  assert.equal(requests.length, 16);
+  await speak("Find my notes about the meeting.", /Model answer/);
+  assert.match(requests.at(-1), /NOTE_EVIDENCE/);
+
+  // A larger tool-capable local model can make a genuine query.
+  useSettingsStore.setState({ dictationAgentModel: "qwen3-8b" });
+  await speak("What's on my calendar tomorrow?", /Model answer/);
+  assert.match(requests.at(-1), /calendar tomorrow/);
+});
+
 test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is callable and include active_window context", async (t) => {
   let ragCalls = 0;
   const fixture = await setup(t, {
@@ -670,7 +1088,7 @@ test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is cal
     useDictationAgent: true,
     dictationAgentMode: "openwhispr",
     isSignedIn: true,
-    useScreenContext: true,
+    voiceAgentScreenContext: true,
   });
 
   const capturedCloudCalls = [];
@@ -700,4 +1118,645 @@ test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is cal
   assert.match(capturedCloudCalls[0].systemPrompt, /<active_window app="Google Chrome"/);
   assert.match(capturedCloudCalls[0].systemPrompt, /host="github\.com"/);
   assert.doesNotMatch(capturedCloudCalls[0].textOnlySystemPrompt, /<active_window/);
+});
+
+for (const sharing of ["off", "cloud", "override", "revoked"]) {
+  test(`desktop screen context follows consent and stays out of saved metadata (${sharing})`, async (t) => {
+    const uploads = [];
+    const results = [];
+    const obs = {
+      ok: true,
+      observationId: "editor",
+      frontmostApp: "Editor",
+      windowTitle: "PRIVATE_TITLE",
+      elementSummary: "PRIVATE_VALUE",
+      elements: [],
+      frame: { jpegBase64: "PRIVATE_IMAGE" },
+    };
+    let calls, offered;
+    const fixture = await setup(t, {
+      electronAPI: {
+        getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+        getPrivateSpaceId: async () => 1,
+        desktopAgent: {
+          openTarget: async () => ({ ok: true, observation: obs }),
+          getObservation: async () => {
+            if (sharing === "revoked")
+              useSettingsStore.setState({ voiceAgentScreenContext: false });
+            return obs;
+          },
+          runPlan: async () => ({
+            ok: true,
+            status: "completed_batch",
+            executedSteps: [],
+            afterAction: { elementSummary: obs.elementSummary },
+          }),
+        },
+      },
+      options: {
+        inferenceScope: "dictationAgent",
+        screenOnRequest: true,
+        onStreamComplete: (_id, _content, c) => {
+          calls = c;
+        },
+      },
+    });
+    const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+    useSettingsStore.setState({
+      useDictationAgent: true,
+      dictationAgentMode: "openwhispr",
+      isSignedIn: true,
+      voiceAgentScreenContext: sharing !== "off",
+      useDictationAgentVisionModel: sharing === "override",
+      dictationAgentVisionMode: "providers",
+      dictationAgentVisionProvider: "gemini",
+      dictationAgentVisionModel: "gemini-3.6-flash",
+    });
+    t.mock.method(fixture.service, "askAboutScreen", async (_q, image) => {
+      uploads.push(["cloud", image.data]);
+      return "mocked answer";
+    });
+    t.mock.method(fixture.service, "askAboutScreenWithModel", async (_q, image, _p, _m, config) => {
+      uploads.push([config.provider, image.data]);
+      return "mocked answer";
+    });
+    t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_m, opts) {
+      offered = opts.tools?.map((tool) => tool.name);
+      for (const [name, args] of [
+        ["open_desktop_target", { target: "Editor" }],
+        ["desktop_action", { action: "observe", question: "Read PRIVATE_QUERY" }],
+        ["desktop_action", { action: "act", steps: [{ type: "key", key: "tab" }] }],
+      ]) {
+        if (!offered.includes(name)) continue;
+        const id = "t" + results.length,
+          raw = JSON.stringify(args);
+        yield { type: "tool_calls", calls: [{ id, name, arguments: raw }] };
+        const result = await opts.executeToolCall(name, raw, id);
+        results.push(result);
+        yield { type: "tool_result", callId: id, ...result };
+      }
+      yield { type: "content", text: "All done" };
+    });
+    await fixture.engine.send("Help with the editor", [
+      { id: "u", role: "user", content: "Help with the editor" },
+    ]);
+    assert.equal(offered.includes("desktop_action"), sharing !== "off");
+    assert.ok(offered.includes("open_desktop_target"));
+    if (sharing === "off") assert.doesNotMatch(JSON.stringify(results), /PRIVATE_/);
+    if (sharing === "revoked") assert.doesNotMatch(JSON.stringify(results.slice(1)), /PRIVATE_/);
+    assert.deepEqual(
+      uploads,
+      sharing === "cloud"
+        ? [["cloud", "PRIVATE_IMAGE"]]
+        : sharing === "override"
+          ? [["gemini", "PRIVATE_IMAGE"]]
+          : []
+    );
+    const { replyMetadata } = await fixture.vite.ssrLoadModule(
+      "/components/chat/chatPersistence.ts"
+    );
+    if (sharing === "revoked") {
+      assert.equal(calls, undefined, "revocation stops the stream before completing the turn");
+      assert.doesNotMatch(JSON.stringify(fixture.messages()), /PRIVATE_/);
+    } else {
+      assert.equal(calls.length, results.length);
+      assert.doesNotMatch(JSON.stringify(replyMetadata(calls)), /PRIVATE_/);
+    }
+  });
+}
+
+test("BYOK chat sends desktop crops only to the selected Cloud vision service and stops on a provider change", async (t) => {
+  const uploads = [];
+  const fixture = await setup(t, {
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      desktopAgent: {
+        openTarget: async () => ({ ok: true }),
+        runPlan: async () => ({ ok: true }),
+        getObservation: async () => ({ ok: true }),
+        inspectRegion: async () => ({
+          ok: true,
+          jpegBase64: "CROP_IMAGE",
+          cropRect: { x: 10, y: 10, width: 50, height: 50 },
+          width: 50,
+          height: 50,
+        }),
+      },
+    },
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "providers",
+    dictationAgentProvider: "openai",
+    dictationAgentModel: "gpt-5-mini",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+    useDictationAgentVisionModel: true,
+    dictationAgentVisionMode: "openwhispr",
+    dictationAgentVisionCloudMode: "openwhispr",
+  });
+  t.mock.method(fixture.service, "askAboutScreen", async (_q, image) => {
+    uploads.push(image.data);
+    return "mocked answer";
+  });
+  let attached;
+  t.mock.method(
+    fixture.service,
+    "processTextStreamingAI",
+    async function* (_m, _n, _p, config, tools) {
+      const inspect = (id) =>
+        tools.desktop_action.execute(
+          {
+            action: "inspect",
+            rect: { x: 10, y: 10, width: 50, height: 50 },
+            question: "What is here?",
+          },
+          { toolCallId: id, messages: [] }
+        );
+      await inspect("one");
+      useSettingsStore.setState({ useDictationAgentVisionModel: false });
+      await inspect("two");
+      attached = config.stepImages;
+      yield { type: "content", text: "Finished" };
+    }
+  );
+  await fixture.engine.send("Read that control", [
+    { id: "u", role: "user", content: "Read that control" },
+  ]);
+  assert.deepEqual(uploads, ["CROP_IMAGE"]);
+  assert.deepEqual(attached, []);
+});
+
+test("hosted voice calculates exact English integers locally, leaving other requests to the model", async (t) => {
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", allowInteractions: true },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async () => [],
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+  });
+  let calls = 0;
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* () {
+    calls++;
+    yield { type: "content", text: "Model reply" };
+    yield { type: "done", finishReason: "stop" };
+  });
+  const heard = [];
+  const voice = { replyLanguage: "en", speech: { onText: (text) => heard.push(text), onEnd() {} } };
+  const first = { id: "u1", role: "user", content: "What is seven times eight?" };
+  const follow = { id: "u2", role: "user", content: "Add eleven to that result." };
+  await fixture.engine.send(first.content, [first], { voice });
+  const previous = fixture.messages().at(-1);
+  await fixture.engine.send(follow.content, [first, previous, follow], { voice });
+  assert.deepEqual(heard, ["The answer is 56.", "The answer is 67."]);
+  assert.equal(calls, 0);
+  await fixture.engine.send(follow.content, [first, previous, follow], { voice });
+  await fixture.engine.send(first.content, [first], { voice: { ...voice, replyLanguage: "es" } });
+  await fixture.engine.send(first.content, [first], { voice: { ...voice, interrupts: true } });
+  await fixture.engine.send(first.content, [first], { voice, plainTextResponse: true });
+  assert.equal(calls, 4);
+  const auto = { ...voice, replyLanguage: null };
+  await fixture.engine.send(first.content, [first], { voice: auto });
+  await fixture.engine.send(follow.content, [first, fixture.messages().at(-1), follow], {
+    voice: auto,
+  });
+  assert.deepEqual(heard.slice(-2), ["The answer is 56.", "The answer is 67."]);
+  assert.equal(calls, 4);
+  await fixture.engine.send("7 × 8", [{ ...first, content: "7 × 8" }], { voice: auto });
+  assert.equal(calls, 5, "a numeric expression alone cannot identify the spoken language");
+});
+
+test("a direct hosted voice search replaces pre-turn retrieval only for self-contained lookups", async (t) => {
+  const retrievals = [];
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", allowInteractions: true },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async (query) => {
+        retrievals.push(query);
+        return [];
+      },
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+  });
+  const queries = [];
+  let response = "Answer";
+  let titleReplyMode;
+  let tools;
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
+    queries.push(config.initialNoteQuery);
+    tools = config.tools?.map((tool) => tool.name);
+    titleReplyMode = config.titleReplyMode;
+    yield { type: "content", text: response };
+    yield { type: "done", finishReason: "stop" };
+  });
+  const voice = { replyLanguage: "en", speech: { onText() {}, onEnd() {} } };
+  const send = async (content, options = { voice }) => {
+    await fixture.engine.send(
+      content,
+      [{ id: crypto.randomUUID(), role: "user", content }],
+      options
+    );
+    return queries.at(-1);
+  };
+  assert.equal(await send("Find my notes about Spring planning."), "Spring planning");
+  assert.equal(await send("Show me a note titled Field Work."), "Field Work");
+  assert.equal(titleReplyMode, undefined);
+  for (const query of [
+    "Search my notes for the exact title Purple Zebra under a Yellow Moon.",
+    "Find a note titled Purple Zebra under a Yellow Moon. If there is no matching title, just say so.",
+    "Find a note titled Purple Zebra under a Yellow Moon. If there is no matching title, just say say so.",
+  ]) {
+    assert.equal(await send(query), "Purple Zebra under a Yellow Moon");
+    assert.equal(titleReplyMode, "missing");
+    await send(query, { voice: { ...voice, replyLanguage: "es" } });
+    assert.equal(titleReplyMode, undefined);
+  }
+  const delivered = [];
+  const caret = {
+    voice,
+    plainTextResponse: true,
+    onComplete: (result) => delivered.push([result.onlyRead, result.content]),
+  };
+  response = "__OPENWHISPR_CARET_QUESTION__Which quarter?";
+  await send("Find my notes about forecasts.", caret);
+  response = "__OPENWHISPR_CARET_ANSWER__Spring forecast";
+  await send("Find my notes about forecasts.", caret);
+  assert.deepEqual(delivered, [
+    [false, "Which quarter?"],
+    [true, "Spring forecast"],
+  ]);
+  response = "Answer";
+  assert.equal(
+    await send(
+      "Find one note with the word testing in its title. Tell me just the matching title."
+    ),
+    "testing"
+  );
+  assert.equal(titleReplyMode, "match");
+  await send("Find one note with testing in the title. Tell me just the matching title.", caret);
+  assert.equal(titleReplyMode, undefined);
+  for (const text of [
+    "Search my notes for the exact title Forecast in my work folder.",
+    "Find a note titled Forecast. If there is no matching title, create one.",
+  ]) {
+    assert.equal(await send(text), undefined);
+  }
+  assert.deepEqual(retrievals, []);
+  useSettingsStore.setState({ snippets: [{ trigger: "standup", replacement: "Hello team" }] });
+  for (const text of ["Read back my standup snippet.", "Red back my stand up snippet."]) {
+    await send(text);
+    assert.deepEqual(tools, ["get_snippet"]);
+  }
+  assert.deepEqual(retrievals, []);
+  for (const text of [
+    "Read back my standup snippet and find my notes.",
+    "Read back my notes on the welcome snippet.",
+    "Read back my note titled Snippet.",
+  ]) {
+    await send(text);
+    assert.ok(tools.includes("search_notes"), text);
+    assert.ok(tools.includes("get_snippet"), text);
+  }
+  await send("Read back my standup snippet.", {});
+  assert.ok(tools.includes("search_notes"));
+  for (const text of [
+    "Find my notes about that.",
+    "Search my notes about budgets under Finance.",
+    "Find my notes about planning in my work folder.",
+    "Find my notes about sales and rename them.",
+    "Find my notes about sales. Only look in Private.",
+    "Show my notes from last week.",
+  ]) {
+    assert.equal(await send(text), undefined);
+    assert.equal(retrievals.at(-1), text);
+  }
+  assert.equal(await send("Find my notes about flowers.", {}), undefined);
+  assert.equal(
+    await send("Find my notes about flowers.", { voice: { ...voice, interrupts: true } }),
+    undefined
+  );
+});
+
+test("a spoken title lookup and correction reuse one verified local note without replaying its text", async (t) => {
+  const note = { id: 12, space_id: 1, title: "Testing plan", content: "PRIVATE_BODY" };
+  const queries = [];
+  const reads = [];
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", allowInteractions: true },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      getNote: async (id) => {
+        reads.push(id);
+        return note;
+      },
+      searchNotes: async (...args) => {
+        queries.push(args);
+        return [note];
+      },
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+  });
+  const requests = [];
+  let nextCall;
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (messages, config) {
+    requests.push({ messages, voice: config.voice, titleId: config.initialTitleReadId });
+    if (nextCall) {
+      const call = nextCall;
+      nextCall = undefined;
+      yield { type: "tool_calls", calls: [call] };
+      const result = await config.executeToolCall(call.name, call.arguments, call.id);
+      yield { type: "tool_result", callId: call.id, toolName: call.name, ...result };
+    }
+    yield { type: "content", text: "Done." };
+    yield { type: "done", finishReason: "stop" };
+  });
+  const voice = { replyLanguage: "en", speech: { onText() {}, onEnd() {}, onToolCalls() {} } };
+  const user = (content) => ({ id: content, role: "user", content });
+  const first = user("Find my note with testing in the title.");
+  const lookup = async () => {
+    nextCall = { id: "search", name: "search_notes", arguments: '{"query":"testing"}' };
+    await fixture.engine.send(first.content, [first], { voice });
+    // Reclaiming a conversation re-decodes stored metadata under the existing UI id.
+    return structuredClone(fixture.messages().at(-1));
+  };
+  const send = async (text, prior, options = { voice }) => {
+    await fixture.engine.send(text, [first, prior, user(text)], options);
+    return JSON.stringify(requests.at(-1).messages);
+  };
+  const edit = "Append blue bicycle to that title.";
+  const correction = await send(edit, await lookup());
+  assert.deepEqual(queries, [["testing", 5, null, null, [1], true]]);
+  assert.match(correction, /note ID 12/);
+  assert.doesNotMatch(correction, /Testing plan|PRIVATE_BODY/);
+  assert.deepEqual(reads.splice(0), [12]);
+  assert.equal(requests.at(-1).voice, true);
+  assert.equal(requests.at(-1).titleId, 12);
+  for (const [request, options] of [
+    [
+      "Add the words blue bicycle to the end of that note's title. Keep everything else unchanged.",
+      { voice },
+    ],
+    ["Change the title of the song.", { voice }],
+    ["Append that title to the summary.", { voice }],
+    ["Rename that note to Budget and append coffee to its content.", { voice }],
+    ["Add a line to its body, then append blue to that title.", { voice }],
+    [edit, { voice: { ...voice, interrupts: true } }],
+    [edit, { voice, plainTextResponse: true }],
+  ]) {
+    await send(request, await lookup(), options);
+    assert.equal(requests.at(-1).titleId, request.startsWith("Add the words") ? 12 : undefined);
+  }
+  reads.length = 0;
+  assert.doesNotMatch(await send("Add eleven to that number.", await lookup()), /note ID 12/);
+  assert.doesNotMatch(
+    await send(edit, { ...(await lookup()), id: "another-window" }),
+    /note ID 12/
+  );
+  assert.doesNotMatch(await send(edit, await lookup(), {}), /note ID 12/);
+  assert.equal(requests.at(-1).voice, false);
+  const ambiguous = await lookup();
+  ambiguous.toolCalls[0].metadata.push({ id: 14, title: "Another result" });
+  assert.doesNotMatch(await send(edit, ambiguous), /note ID 12/);
+  assert.equal(requests.at(-1).titleId, undefined);
+  // list_notes returns model-facing JSON without stored metadata. A single
+  // search hit is no longer a unique target after a list of unknown size.
+  const listed = await lookup();
+  listed.toolCalls.push({ id: "list", name: "list_notes", status: "completed", arguments: "{}" });
+  assert.doesNotMatch(await send(edit, listed), /note ID 12/);
+  assert.deepEqual(reads, []);
+  const beforeTrash = await lookup();
+  note.deleted_at = "today";
+  assert.doesNotMatch(await send(edit, beforeTrash), /note ID 12/);
+  assert.deepEqual(reads.splice(0), [12]);
+  delete note.deleted_at;
+  const beforeRename = await lookup();
+  note.title = "Renamed";
+  assert.doesNotMatch(await send(edit, beforeRename), /note ID 12/);
+  assert.deepEqual(reads.splice(0), [12]);
+  const beforeMove = await lookup();
+  note.space_id = 4;
+  assert.doesNotMatch(await send(edit, beforeMove), /note ID 12/);
+  assert.deepEqual(reads, [12]);
+
+  const harness = { voice: { ...voice, dryRunWrites: true, dryRunNotes: new Map() } };
+  const create = user("Make a note to call the dentist on Friday.");
+  nextCall = {
+    id: "create",
+    name: "create_note",
+    arguments: '{"title":"Dentist","content":"Friday"}',
+  };
+  await fixture.engine.send(create.content, [create], harness);
+  const created = structuredClone(fixture.messages().at(-1));
+  const followUp = user("Actually, make that Thursday instead.");
+  await fixture.engine.send(followUp.content, [create, created, followUp], harness);
+  assert.match(requests.at(-1).messages.at(-1).content, /note ID 900000001/);
+});
+
+test("calendar connection prompts stay available to the model but only connected tools count in voice scores", async (t) => {
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", allowInteractions: true },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+  });
+  const modelTools = [];
+  const harnessTools = [];
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_, config) {
+    modelTools.push(config.tools.map((tool) => tool.name));
+    yield { type: "content", text: "Done" };
+  });
+  for (const gcalConnected of [false, true]) {
+    useSettingsStore.setState({ gcalConnected });
+    const text = "What's on my calendar?";
+    await fixture.engine.send(text, [{ id: "u", role: "user", content: text }], {
+      voice: {
+        replyLanguage: "en",
+        dryRunWrites: true,
+        speech: {
+          onToolsOffered: (names) => harnessTools.push(names),
+          onText() {},
+          onEnd() {},
+        },
+      },
+    });
+  }
+  for (const name of ["get_calendar_events", "get_calendar_availability"]) {
+    assert.deepEqual(
+      modelTools.map((tools) => tools.includes(name)),
+      [true, true]
+    );
+    assert.deepEqual(
+      harnessTools.map((tools) => tools.includes(name)),
+      [false, true]
+    );
+  }
+});
+
+test("an opted-out automatic image, controls and title never reach a model, but a manual region does", async (t) => {
+  const fixture = await setup(t, { options: { inferenceScope: "dictationAgent" } });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    voiceAgentScreenContext: false,
+  });
+  const requests = [];
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (messages, config) {
+    requests.push({ messages, config });
+    yield { type: "content", text: "Done" };
+  });
+  const attachment = {
+    mediaType: "image/jpeg",
+    image: "SECRET_JPEG",
+    elementSummary: "SECRET_LABEL",
+    activeWindow: { windowTitle: "SECRET_TITLE" },
+  };
+  for (const manual of [false, true]) {
+    await fixture.engine.send("Help", [{ id: "u", role: "user", content: "Help" }], {
+      attachment: { ...attachment, manual },
+    });
+  }
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(JSON.stringify(requests[0]), /SECRET_/);
+  assert.equal(requests[1].config.screenContext.data, "SECRET_JPEG");
+  assert.equal(requests[1].config.screenContext.manual, true);
+});
+
+test("an initial Cloud vision attachment cannot authorize a crop after switching vision to Gemini", async (t) => {
+  const fixture = await setup(t, {
+    electronAPI: {
+      desktopAgent: {
+        openTarget: async () => ({ ok: true }),
+        getObservation: async () => ({ ok: true }),
+        runPlan: async () => ({ ok: true }),
+        inspectRegion: async () => ({ ok: true, jpegBase64: "CROP" }),
+      },
+    },
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "providers",
+    dictationAgentProvider: "openai",
+    dictationAgentModel: "gpt-5-mini",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+    useDictationAgentVisionModel: true,
+    dictationAgentVisionMode: "openwhispr",
+    dictationAgentVisionCloudMode: "openwhispr",
+  });
+  const uploads = [];
+  t.mock.method(fixture.service, "askAboutScreen", async (_q, image) => uploads.push(image));
+  let initial, result, aborted;
+  t.mock.method(
+    fixture.service,
+    "processTextStreamingCloud",
+    async function* (_messages, config, signal) {
+      initial = config.screenContext;
+      useSettingsStore.setState({
+        dictationAgentVisionMode: "providers",
+        dictationAgentVisionProvider: "gemini",
+        dictationAgentVisionModel: "gemini-3.6-flash",
+      });
+      aborted = signal.aborted;
+      result = await config.executeToolCall(
+        "desktop_action",
+        JSON.stringify({ action: "inspect", rect: { x: 0, y: 0, width: 100, height: 50 } }),
+        "inspect"
+      );
+      yield { type: "content", text: "Done" };
+    }
+  );
+  await fixture.engine.send("Read this", [{ id: "u", role: "user", content: "Read this" }], {
+    attachment: { image: "FIRST", mediaType: "image/jpeg" },
+  });
+  assert.equal(initial.data, "FIRST");
+  assert.equal(aborted, true);
+  assert.equal(result.isError, true);
+  assert.deepEqual(uploads, []);
+});
+
+test("a delayed model response cannot cross a mode change or an app round trip", async (t) => {
+  const dispatches = [];
+  const fixture = await setup(t, {
+    electronAPI: {
+      desktopAgent: {
+        openTarget: async (request) => dispatches.push(request),
+        runPlan: async (request) => dispatches.push(request),
+        getObservation: async () => ({ ok: true }),
+      },
+    },
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+  });
+  const results = [];
+  let switchMode;
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
+    await flush();
+    switchMode();
+    results.push(
+      await config.executeToolCall(
+        "desktop_action",
+        JSON.stringify({ action: "act", steps: [{ type: "key", key: "tab" }] }),
+        "act"
+      )
+    );
+    results.push(
+      await config.executeToolCall(
+        "open_desktop_target",
+        JSON.stringify({ target: "Calculator" }),
+        "open"
+      )
+    );
+    yield { type: "content", text: "Done" };
+  });
+  for (const mode of ["preview", "control", "background"]) {
+    const start = { mode, scopedApp: mode === "background" ? "Notes" : null };
+    useDesktopModeStore.setState(start);
+    switchMode = () => {
+      if (mode === "background") {
+        useDesktopModeStore.setState({ scopedApp: "Mail" });
+        useDesktopModeStore.setState(start);
+      } else useDesktopModeStore.setState({ mode: mode === "control" ? "preview" : "control" });
+    };
+    await fixture.engine.send("Press Tab", [{ id: "u", role: "user", content: "Press Tab" }]);
+  }
+  assert.equal(results.length, 6);
+  assert.ok(results.every((result) => result.isError));
+  assert.deepEqual(dispatches, []);
 });

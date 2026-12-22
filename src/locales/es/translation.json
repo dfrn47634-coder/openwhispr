@@ -6016,7 +6016,11 @@
       "delete_skillStatus": "Eliminando habilidad…",
       "manageFolderName": "Gestionar carpeta",
       "manageFolderStatus": "Actualizando carpetas",
-      "send_capture_to_appStatus": "Enviando a la aplicación…"
+      "send_capture_to_appStatus": "Enviando a la aplicación…",
+      "open_desktop_targetName": "Abrir aplicación o enlace",
+      "open_desktop_targetStatus": "Abriendo en tu equipo...",
+      "desktop_actionName": "Acción de escritorio",
+      "desktop_actionStatus": "Interactuando con tu escritorio..."
     },
     "turn": {
       "reasoning": "Razonamiento",
@@ -6319,6 +6323,76 @@
       "preview": "Previsualizar captura adjunta",
       "edit": "Volver a seleccionar región",
       "remove": "Quitar captura adjunta"
+    },
+    "openedTarget": "Se abrió {{target}}.",
+    "previewInstantAction": "Solo vista previa. No se hizo ningún cambio.",
+    "desktopRoutineIncomplete": "La rutina se detuvo antes de completar todos los pasos.",
+    "desktopRoutineSharingDisabled": "Activa el contexto de pantalla en los ajustes del asistente de voz para ejecutar esta rutina.",
+    "desktopRoutineModeChanged": "El modo ha cambiado. Comprueba el modo y vuelve a intentarlo.",
+    "desktopTextInserted": "Se ha insertado texto. Revisa el campo antes de volver a intentarlo.",
+    "desktopRoutineFailed": "No se pudo ejecutar la rutina.",
+    "geminiLiveConsent": "¿Enviar el audio del micrófono, las imágenes de la pantalla y las etiquetas de los controles a Google Gemini durante esta llamada? Oculta primero el contenido confidencial. Algunos campos de contraseña pueden quedar visibles, sobre todo en otras ventanas. Silenciar solo detiene el audio. Finaliza la llamada para dejar de compartir. Si Live no está disponible, se iniciará una llamada de voz normal.",
+    "startGeminiLive": "Iniciar Gemini Live",
+    "completedInstantAction": "Listo.",
+    "desktopPausedForUser": "Pausado por tu intervención",
+    "desktopApproval": {
+      "title": "Confirmar acción de escritorio",
+      "titleWithApp": "Confirmar acción en {{app}}",
+      "approve": "Aprobar",
+      "running": "Ejecutando acción…",
+      "approved": "Acción aprobada",
+      "cancelled": "Acción cancelada",
+      "failed": "No se pudo completar la acción",
+      "expiresIn": "Caduca en {{seconds}} s",
+      "openAccessibilitySettings": "Abrir ajustes de Accesibilidad",
+      "reasons": {
+        "waitThenRetry": "Espera un momento y vuelve a hacer clic en Aprobar.",
+        "physicalClickRequired": "Haz clic en Aprobar directamente con el ratón o trackpad.",
+        "expired": "La aprobación ha caducado. Vuelve a pedirlo para reintentar.",
+        "accessibilityRequired": "Se requiere permiso de Accesibilidad para realizar esta acción.",
+        "secureFieldActive": "Bloqueado porque se activó un campo de contraseña o entrada segura.",
+        "targetChanged": "El control en pantalla cambió antes de ejecutar la acción.",
+        "manualInput": "Pausado porque se detectó entrada manual.",
+        "emergencyStopped": "Detenido por parada de emergencia."
+      }
+    },
+    "desktopModes": {
+      "menuTitle": "Modo de control de escritorio",
+      "ariaLabel": "Modo de escritorio: {{mode}}",
+      "assist": {
+        "label": "Asistir",
+        "description": "Responder preguntas y abrir aplicaciones o enlaces solicitados"
+      },
+      "guide": {
+        "label": "Guía",
+        "description": "Resaltar controles en pantalla sin hacer clic"
+      },
+      "preview": {
+        "label": "Vista previa",
+        "description": "Mostrar dónde actuaría OpenWhispr sin enviar pulsaciones"
+      },
+      "background": {
+        "label": "Segundo plano",
+        "description": "Actuar en aplicaciones sin mover el cursor ni cambiar el foco"
+      },
+      "control": {
+        "label": "Control",
+        "description": "Controlar cursor y teclado; mueve el ratón o Esc ×2 para retomar"
+      },
+      "targetAppSection": "Aplicación de destino",
+      "allApps": "Aplicación activa (sin fijar)",
+      "scopedTo": "Fijado a {{app}}",
+      "clearScope": "Quitar aplicación fijada",
+      "permissionsRequired": "Permisos necesarios para el modo {{mode}}:",
+      "grantAccessibility": "Activar Accesibilidad",
+      "grantScreenRecording": "Activar Grabación de pantalla",
+      "savedRoutinesSection": "Rutinas guardadas",
+      "runRoutine": "Ejecutar {{name}}",
+      "deleteRoutine": "Eliminar {{name}}"
+    },
+    "desktopGuide": {
+      "clearAll": "Borrar guía",
+      "dismissAnnotation": "Cerrar paso de guía"
     }
   },
   "integrations": {

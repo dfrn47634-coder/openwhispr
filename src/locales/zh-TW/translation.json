@@ -5940,7 +5940,11 @@
       "delete_skillStatus": "正在刪除技能…",
       "manageFolderName": "管理資料夾",
       "manageFolderStatus": "正在更新資料夾",
-      "send_capture_to_appStatus": "正在傳送到應用程式…"
+      "send_capture_to_appStatus": "正在傳送到應用程式…",
+      "open_desktop_targetName": "開啟應用程式或連結",
+      "open_desktop_targetStatus": "正在電腦上開啟...",
+      "desktop_actionName": "桌面操作",
+      "desktop_actionStatus": "正在與桌面互動..."
     },
     "turn": {
       "reasoning": "推理過程",
@@ -6243,6 +6247,76 @@
       "preview": "預覽已附加截圖",
       "edit": "重新選取螢幕區域",
       "remove": "移除已附加截圖"
+    },
+    "openedTarget": "已開啟 {{target}}。",
+    "previewInstantAction": "僅供預覽。未做任何變更。",
+    "desktopRoutineIncomplete": "例行程序在完成所有步驟之前已停止。",
+    "desktopRoutineSharingDisabled": "請在語音助理設定中開啟螢幕內容，以執行此例行程序。",
+    "desktopRoutineModeChanged": "模式已變更。請確認模式後再試一次。",
+    "desktopTextInserted": "已插入文字。請先檢查輸入欄位，再重試。",
+    "desktopRoutineFailed": "無法執行例行程序。",
+    "geminiLiveConsent": "在這次通話中向 Google Gemini 傳送麥克風音訊、螢幕影像和控制項標籤嗎？請先隱藏敏感內容。部分密碼欄位可能不會被遮蔽，尤其是其他視窗中的密碼欄位。靜音只會停止傳送音訊。結束通話即可停止分享。如果 Live 無法使用，將開始一般語音通話。",
+    "startGeminiLive": "啟動 Gemini Live",
+    "completedInstantAction": "已完成。",
+    "desktopPausedForUser": "已因您的操作暫停",
+    "desktopApproval": {
+      "title": "確認桌面操作",
+      "titleWithApp": "確認在 {{app}} 中的操作",
+      "approve": "核准",
+      "running": "正在執行操作…",
+      "approved": "已核准操作",
+      "cancelled": "已取消操作",
+      "failed": "無法完成操作",
+      "expiresIn": "{{seconds}} 秒後過期",
+      "openAccessibilitySettings": "打開輔助使用設定",
+      "reasons": {
+        "waitThenRetry": "請稍候片刻，然後再次點擊「核准」。",
+        "physicalClickRequired": "請使用滑鼠或觸控式軌跡板直接點擊「核准」。",
+        "expired": "核准已過期，請重新發起請求。",
+        "accessibilityRequired": "執行此動作需要輔助使用權限。",
+        "secureFieldActive": "因密碼或安全輸入欄位處於作用中狀態而已攔截。",
+        "targetChanged": "畫面上的目標控制項在執行前已變更。",
+        "manualInput": "偵測到手動輸入，已暫停。",
+        "emergencyStopped": "已透過緊急停止中斷。"
+      }
+    },
+    "desktopModes": {
+      "menuTitle": "桌面控制模式",
+      "ariaLabel": "桌面模式：{{mode}}",
+      "assist": {
+        "label": "助理",
+        "description": "回答問題並開啟指定應用程式或連結"
+      },
+      "guide": {
+        "label": "引導",
+        "description": "在畫面上醒目標示控制項而不執行點擊"
+      },
+      "preview": {
+        "label": "預覽",
+        "description": "僅顯示預計操作的位置而不傳送輸入"
+      },
+      "background": {
+        "label": "背景",
+        "description": "在應用程式背景執行操作，不搶佔游標或視窗焦點"
+      },
+      "control": {
+        "label": "接管控制",
+        "description": "控制游標與鍵盤；移動滑鼠或連按兩次 Esc 即可立即接管"
+      },
+      "targetAppSection": "目標應用程式",
+      "allApps": "目前作用中應用程式（未鎖定）",
+      "scopedTo": "已鎖定至 {{app}}",
+      "clearScope": "清除目標應用程式",
+      "permissionsRequired": "{{mode}} 模式需要以下權限：",
+      "grantAccessibility": "開啟輔助使用",
+      "grantScreenRecording": "開啟螢幕錄製",
+      "savedRoutinesSection": "已儲存流程",
+      "runRoutine": "執行 {{name}}",
+      "deleteRoutine": "刪除 {{name}}"
+    },
+    "desktopGuide": {
+      "clearAll": "清除引導",
+      "dismissAnnotation": "關閉引導提示"
     }
   },
   "integrations": {

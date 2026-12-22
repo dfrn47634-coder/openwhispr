@@ -6310,7 +6310,11 @@
       "delete_skillStatus": "Deleting skill…",
       "manageFolderName": "Manage folder",
       "manageFolderStatus": "Updating folders",
-      "send_capture_to_appStatus": "Sending to app…"
+      "send_capture_to_appStatus": "Sending to app…",
+      "open_desktop_targetName": "Open app or link",
+      "open_desktop_targetStatus": "Opening on your computer...",
+      "desktop_actionName": "Desktop action",
+      "desktop_actionStatus": "Interacting with your desktop..."
     },
     "turn": {
       "reasoning": "Reasoning",
@@ -6613,6 +6617,76 @@
       "preview": "Preview attached screenshot",
       "edit": "Re-select screen region",
       "remove": "Remove attached screenshot"
+    },
+    "openedTarget": "Opened {{target}}.",
+    "previewInstantAction": "Preview only. Nothing changed.",
+    "desktopRoutineIncomplete": "Routine stopped before all steps finished.",
+    "desktopRoutineSharingDisabled": "Turn on Screen Context in Voice Assistant settings to run this routine.",
+    "desktopRoutineModeChanged": "The mode changed. Check the mode and try again.",
+    "desktopTextInserted": "Text was inserted. Check the field before trying again.",
+    "desktopRoutineFailed": "Could not run the routine.",
+    "geminiLiveConsent": "Send microphone audio, screen images and control labels to Google Gemini for this call? Hide sensitive content first. Password masking can miss fields, especially in other windows. Muting only stops audio. End the call to stop sharing. If Live is unavailable, a regular voice call will start.",
+    "startGeminiLive": "Start Gemini Live",
+    "completedInstantAction": "Done.",
+    "desktopPausedForUser": "Paused for your input",
+    "desktopApproval": {
+      "title": "Confirm desktop action",
+      "titleWithApp": "Confirm action in {{app}}",
+      "approve": "Approve",
+      "running": "Running action…",
+      "approved": "Action approved",
+      "cancelled": "Action cancelled",
+      "failed": "Action could not be completed",
+      "expiresIn": "Expires in {{seconds}}s",
+      "openAccessibilitySettings": "Open Accessibility Settings",
+      "reasons": {
+        "waitThenRetry": "Wait a moment, then click Approve again.",
+        "physicalClickRequired": "Click Approve directly with your mouse or trackpad.",
+        "expired": "Approval expired. Ask again to retry.",
+        "accessibilityRequired": "Accessibility permission is required to perform this action.",
+        "secureFieldActive": "Blocked because a password or secure input field became active.",
+        "targetChanged": "The target control on screen changed before the action could run.",
+        "manualInput": "Paused because manual input was detected.",
+        "emergencyStopped": "Stopped by emergency stop."
+      }
+    },
+    "desktopModes": {
+      "menuTitle": "Desktop control mode",
+      "ariaLabel": "Desktop mode: {{mode}}",
+      "assist": {
+        "label": "Assist",
+        "description": "Answer questions and open requested apps or links"
+      },
+      "guide": {
+        "label": "Guide",
+        "description": "Highlight controls visually on screen without clicking"
+      },
+      "preview": {
+        "label": "Preview",
+        "description": "Show where OpenWhispr would act without sending input"
+      },
+      "background": {
+        "label": "Background",
+        "description": "Act inside apps without moving your cursor or focus"
+      },
+      "control": {
+        "label": "Control",
+        "description": "Drive cursor and keyboard; move mouse or Esc ×2 to take over"
+      },
+      "targetAppSection": "Target app",
+      "allApps": "Active app (unscoped)",
+      "scopedTo": "Locked to {{app}}",
+      "clearScope": "Clear target app",
+      "permissionsRequired": "Permissions needed for {{mode}} mode:",
+      "grantAccessibility": "Enable Accessibility",
+      "grantScreenRecording": "Enable Screen Recording",
+      "savedRoutinesSection": "Saved routines",
+      "runRoutine": "Run {{name}}",
+      "deleteRoutine": "Delete {{name}}"
+    },
+    "desktopGuide": {
+      "clearAll": "Clear guide",
+      "dismissAnnotation": "Dismiss guide step"
     }
   },
   "integrations": {

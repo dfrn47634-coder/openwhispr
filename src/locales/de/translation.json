@@ -6310,7 +6310,11 @@
       "delete_skillStatus": "Skill wird gelöscht…",
       "manageFolderName": "Ordner verwalten",
       "manageFolderStatus": "Ordner werden aktualisiert",
-      "send_capture_to_appStatus": "Wird an App gesendet…"
+      "send_capture_to_appStatus": "Wird an App gesendet…",
+      "open_desktop_targetName": "App oder Link öffnen",
+      "open_desktop_targetStatus": "Wird auf deinem Computer geöffnet...",
+      "desktop_actionName": "Desktop-Aktion",
+      "desktop_actionStatus": "Interagiere mit deinem Desktop..."
     },
     "turn": {
       "reasoning": "Gedankengang",
@@ -6613,6 +6617,76 @@
       "preview": "Angehängten Screenshot anzeigen",
       "edit": "Bildschirmbereich neu auswählen",
       "remove": "Angehängten Screenshot entfernen"
+    },
+    "openedTarget": "{{target}} geöffnet.",
+    "previewInstantAction": "Nur Vorschau. Es wurde nichts geändert.",
+    "desktopRoutineIncomplete": "Die Routine wurde angehalten, bevor alle Schritte abgeschlossen waren.",
+    "desktopRoutineSharingDisabled": "Aktiviere den Bildschirmkontext in den Einstellungen des Sprachassistenten, um diese Routine auszuführen.",
+    "desktopRoutineModeChanged": "Der Modus wurde geändert. Prüfe den Modus und versuche es erneut.",
+    "desktopTextInserted": "Text wurde eingefügt. Prüfe das Feld, bevor du es erneut versuchst.",
+    "desktopRoutineFailed": "Die Routine konnte nicht ausgeführt werden.",
+    "geminiLiveConsent": "Mikrofonton, Bildschirmbilder und Beschriftungen der Bedienelemente für diesen Anruf an Google Gemini senden? Blende zuerst vertrauliche Inhalte aus. Manche Passwortfelder können sichtbar bleiben, besonders in anderen Fenstern. Stummschalten stoppt nur den Ton. Beende den Anruf, um die Freigabe zu stoppen. Ist Live nicht verfügbar, startet ein normaler Sprachanruf.",
+    "startGeminiLive": "Gemini Live starten",
+    "completedInstantAction": "Erledigt.",
+    "desktopPausedForUser": "Für deine Eingabe pausiert",
+    "desktopApproval": {
+      "title": "Desktop-Aktion bestätigen",
+      "titleWithApp": "Aktion in {{app}} bestätigen",
+      "approve": "Genehmigen",
+      "running": "Aktion wird ausgeführt…",
+      "approved": "Aktion genehmigt",
+      "cancelled": "Aktion abgebrochen",
+      "failed": "Aktion konnte nicht abgeschlossen werden",
+      "expiresIn": "Läuft ab in {{seconds}} s",
+      "openAccessibilitySettings": "Bedienungshilfen öffnen",
+      "reasons": {
+        "waitThenRetry": "Warte kurz und klicke dann erneut auf Genehmigen.",
+        "physicalClickRequired": "Klicke direkt mit Maus oder Trackpad auf Genehmigen.",
+        "expired": "Genehmigung abgelaufen. Bitte erneut anfragen.",
+        "accessibilityRequired": "Für diese Aktion ist die Berechtigung für Bedienungshilfen erforderlich.",
+        "secureFieldActive": "Blockiert, da ein Passwort- oder sicheres Eingabefeld aktiv wurde.",
+        "targetChanged": "Das Zielelement auf dem Bildschirm hat sich vor der Ausführung geändert.",
+        "manualInput": "Pausiert, da eine manuelle Eingabe erkannt wurde.",
+        "emergencyStopped": "Durch Not-Stopp beendet."
+      }
+    },
+    "desktopModes": {
+      "menuTitle": "Desktop-Steuerungsmodus",
+      "ariaLabel": "Desktop-Modus: {{mode}}",
+      "assist": {
+        "label": "Assistent",
+        "description": "Fragen beantworten und angeforderte Apps oder Links öffnen"
+      },
+      "guide": {
+        "label": "Anleitung",
+        "description": "Elemente visuell auf dem Bildschirm markieren ohne Klicks"
+      },
+      "preview": {
+        "label": "Vorschau",
+        "description": "Zielposition anzeigen, ohne Eingaben auszuführen"
+      },
+      "background": {
+        "label": "Hintergrund",
+        "description": "In Apps handeln, ohne Mauszeiger oder Fokus zu übernehmen"
+      },
+      "control": {
+        "label": "Steuerung",
+        "description": "Maus und Tastatur steuern; Mausbewegung oder Esc ×2 übernimmt sofort"
+      },
+      "targetAppSection": "Ziel-App",
+      "allApps": "Aktive App (nicht fixiert)",
+      "scopedTo": "Fixiert auf {{app}}",
+      "clearScope": "Ziel-App aufheben",
+      "permissionsRequired": "Berechtigungen für Modus {{mode}} erforderlich:",
+      "grantAccessibility": "Bedienungshilfen aktivieren",
+      "grantScreenRecording": "Bildschirmaufnahme aktivieren",
+      "savedRoutinesSection": "Gespeicherte Routinen",
+      "runRoutine": "{{name}} ausführen",
+      "deleteRoutine": "{{name}} löschen"
+    },
+    "desktopGuide": {
+      "clearAll": "Anleitung löschen",
+      "dismissAnnotation": "Anleitungsschritt schließen"
     }
   },
   "integrations": {

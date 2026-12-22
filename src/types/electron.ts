@@ -1552,6 +1552,7 @@ export interface ScreenContextImage {
   mediaType: string;
   /** Base64 image bytes, no data-URL prefix. */
   data: string;
+  elementSummary?: string;
   activeWindow?: ScreenContextActiveWindow;
 }
 
@@ -2098,6 +2099,7 @@ export interface AgentWindowCommand {
   workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
   attachment: {
+    screenRoute?: string;
     image: string;
     mediaType: string;
     captureId?: string;
@@ -2638,7 +2640,8 @@ declare global {
         limit?: number,
         spaceId?: number | null,
         folderId?: number | null,
-        spaceIds?: number[] | null
+        spaceIds?: number[] | null,
+        titleOnly?: boolean
       ) => Promise<NoteItem[]>;
       // spaceIds: the spaces the assistant may read; an empty list reads nothing.
       semanticSearchNotes: (
@@ -3280,6 +3283,7 @@ declare global {
       };
 
       takeLocalDataWipeNotice: () => Promise<"workspace-removal" | null>;
+      desktopAgent?: import("./desktopAgent").DesktopAgentBridge;
 
       // Parakeet operations (NVIDIA via sherpa-onnx)
       transcribeLocalParakeet: (
@@ -3934,6 +3938,7 @@ declare global {
         atCursor?: boolean;
         preuploadCloud?: boolean;
       }) => Promise<ScreenContextImage | null>;
+      invalidateScreenContext?: () => void;
       setScreenContextEnabled?: (enabled: boolean) => Promise<{ success: boolean }>;
       toggleMediaPlayback?: () => Promise<boolean>;
       pauseMediaPlayback?: (sessionId: string) => Promise<boolean>;
