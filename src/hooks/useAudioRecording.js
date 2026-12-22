@@ -974,6 +974,11 @@ export const useAudioRecording = (toast, options = {}) => {
     };
 
     audioManagerRef.current.setCallbacks({
+      onCleanupStart: () => {
+        const attempt = recordingAttemptRef.current;
+        if (attempt && !attempt.abandoned)
+          window.electronAPI?.dictationCleanupStarted?.(attempt.id);
+      },
       onStateChange: ({
         isRecording,
         isProcessing,
@@ -1148,6 +1153,7 @@ export const useAudioRecording = (toast, options = {}) => {
             // another one. The transcript stays on this device, as any dictation's does.
             const persisted = await audioManagerRef.current
               .saveTranscription(result.text, result.rawText ?? result.text, {
+                ...(result.cleanupFailure ? { cleanupFailed: true } : {}),
                 clientTranscriptionId: result.clientTranscriptionId,
                 ...(result.historyRoute ? { historyRoute: result.historyRoute } : {}),
                 ...(result.analyticsOccurredAt
@@ -1290,6 +1296,7 @@ export const useAudioRecording = (toast, options = {}) => {
 
           const persistencePromise = audioManagerRef.current
             .saveTranscription(result.text, result.rawText ?? result.text, {
+              ...(result.cleanupFailure ? { cleanupFailed: true } : {}),
               clientTranscriptionId: result.clientTranscriptionId,
               ...(result.historyRoute ? { historyRoute: result.historyRoute } : {}),
               // Spread rather than set: a result with no analytics timestamp
