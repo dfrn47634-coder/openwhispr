@@ -1,0 +1,150 @@
+name: Windows desktop release QA
+on:
+  push:
+    branches: [qa/windows-3953-96cd2e8cb]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 25
+      - name: Verify tested revision and environment
+        run: |
+          $pr = '96cd2e8cb4c02b905f7f58fd2094b2cd3c739f3f'
+          git diff --exit-code $pr HEAD -- . ':!.github/windows-qa/' ':!.github/workflows/windows-release-qa.yml'
+          if ($LASTEXITCODE) { throw 'Unexpected changes outside QA files' }
+          Write-Host "Verified product source $pr"
+          "QA_REVISION=$pr" >> $env:GITHUB_ENV
+          Write-Host (Get-CimInstance Win32_OperatingSystem).Caption $env:RUNNER_ARCH
+          "QA_ENVIRONMENT=${{ runner.environment }}" >> $env:GITHUB_ENV
+          "OPENWHISPR_CACHE_ROOT=$env:RUNNER_TEMP\qa-models" >> $env:GITHUB_ENV
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Install dependencies
+        run: npm ci
+        env:
+          SKIP_INSTALL_APP_DEPS: "1"
+      - name: Restore unsigned QA build for retries on this branch
+        id: package
+        uses: actions/cache/restore@v6
+        with:
+          key: qa-windows-3953-${{ env.QA_REVISION }}
+          path: |
+            dist/*Setup*.exe
+            dist/win-unpacked/resources/app.asar
+      - name: Prepare native modules and public runtime configuration
+        if: steps.package.outputs.cache-hit != 'true'
+        run: |
+          npx electron-builder install-app-deps
+          if ($LASTEXITCODE) { throw 'Electron native dependencies failed' }
+          Set-Content .env 'VITE_AUTH_URL=https://auth.openwhispr.com'
+      - name: Build the helpers from the PR and compile input fixture
+        shell: cmd
+        run: |
+          if not exist resources\bin mkdir resources\bin
+          cl /O2 /nologo resources\windows-key-listener.c /Fe:resources\bin\windows-key-listener.exe user32.lib || exit /b 1
+          cl /O2 /nologo resources\windows-fast-paste.c /Fe:resources\bin\windows-fast-paste.exe user32.lib || exit /b 1
+          cl /O2 /nologo .github\windows-qa\input.c /Fe:qa-input.exe user32.lib || exit /b 1
+      - name: Compile windows-mic-listener.exe
+        shell: cmd
+        run: |
+          if not exist resources\bin mkdir resources\bin
+          cl /O2 /nologo resources\windows-mic-listener.c /Fe:resources\bin\windows-mic-listener.exe ole32.lib oleaut32.lib
+
+      - name: Compile windows-system-audio-helper.exe
+        shell: cmd
+        run: |
+          if not exist resources\bin mkdir resources\bin
+          cl /O2 /nologo resources\windows-system-audio-helper.c /Fe:resources\bin\windows-system-audio-helper.exe ole32.lib
+
+      - name: Compile windows-app-launcher.exe
+        shell: cmd
+        run: |
+          if not exist resources\bin mkdir resources\bin
+          cl /O2 /MT /nologo resources\windows-app-launcher.c /Fe:resources\bin\windows-app-launcher.exe ole32.lib oleaut32.lib shell32.lib shlwapi.lib advapi32.lib user32.lib uuid.lib
+          resources\bin\windows-app-launcher.exe --capabilities
+
+      - name: Compile windows-desktop-agent.exe
+        shell: cmd
+        run: |
+          if not exist resources\bin mkdir resources\bin
+          cl /std:c++17 /O2 /MT /EHsc /nologo resources\windows-desktop-agent.cpp /Fe:resources\bin\windows-desktop-agent.exe d3d11.lib dxgi.lib dwmapi.lib windowscodecs.lib ole32.lib oleaut32.lib user32.lib gdi32.lib advapi32.lib shlwapi.lib shcore.lib runtimeobject.lib uuid.lib
+          resources\bin\windows-desktop-agent.exe --selftest
+
+      - name: Build unsigned x64 installer
+        if: steps.package.outputs.cache-hit != 'true'
+        run: npm run build:win -- --publish never --config electron-builder.unsigned-win.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          VITE_AUTH_URL: https://auth.openwhispr.com
+      - name: Cache only the unsigned QA package for this revision
+        if: steps.package.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          key: qa-windows-3953-${{ env.QA_REVISION }}
+          path: |
+            dist/*Setup*.exe
+            dist/win-unpacked/resources/app.asar
+      - name: Prepare desktop automation
+        run: |
+          "NODE_PATH=$env:RUNNER_TEMP\qa-tools\node_modules" >> $env:GITHUB_ENV
+          npm install --ignore-scripts --prefix "$env:RUNNER_TEMP\qa-tools" playwright-core@1.56.1
+      - name: Clean current-user installation
+        id: clean
+        run: ./.github/windows-qa/setup.ps1 install
+      - name: Packaged startup and local note
+        id: seed
+        timeout-minutes: 3
+        run: node .github/windows-qa/desktop.cjs seed
+      - name: Relaunch and restore saved note
+        if: always() && steps.seed.outcome == 'success'
+        timeout-minutes: 3
+        run: node .github/windows-qa/desktop.cjs relaunch
+      - name: Unicode paste, hotkey repeats and modifier release
+        if: always() && steps.clean.outcome == 'success'
+        run: node .github/windows-qa/input.cjs
+      - name: Windows native helper and ACL checks
+        if: always() && steps.clean.outcome == 'success'
+        run: node --import tsx --test test/helpers/windowsDesktopAgentContract.test.js test/helpers/windowsLoopbackAudioManager.test.js test/helpers/windowsSandboxStartup.test.js
+      - name: Prepare local speech models
+        if: always() && steps.seed.outcome == 'success'
+        id: models
+        run: ./.github/windows-qa/setup.ps1 voice
+      - name: Synthesize a spoken question
+        if: always() && steps.models.outcome == 'success'
+        id: question
+        shell: powershell
+        run: ./.github/windows-qa/speech.ps1
+      - name: Voice answer, mute, resume and release
+        if: always() && steps.question.outcome == 'success'
+        timeout-minutes: 6
+        run: node .github/windows-qa/desktop.cjs voice
+      - name: Verify uninstall
+        id: remove
+        if: always() && steps.clean.outcome == 'success'
+        run: ./.github/windows-qa/setup.ps1 remove
+      - name: Install published baseline and seed local note
+        id: baseline
+        if: always() && steps.remove.outcome == 'success'
+        timeout-minutes: 5
+        run: |
+          ./.github/windows-qa/setup.ps1 baseline
+          node .github/windows-qa/desktop.cjs seed-baseline
+      - name: Upgrade in place and confirm note survives
+        if: always() && steps.baseline.outcome == 'success'
+        timeout-minutes: 5
+        run: |
+          ./.github/windows-qa/setup.ps1 upgrade
+          node .github/windows-qa/desktop.cjs upgrade
+      - name: Uninstall upgraded application
+        if: always() && steps.baseline.outcome == 'success'
+        run: ./.github/windows-qa/setup.ps1 remove
