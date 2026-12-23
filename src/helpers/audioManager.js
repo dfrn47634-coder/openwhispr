@@ -2191,6 +2191,14 @@ class AudioManager {
         this._silenceSource.connect(this._silenceAnalyser);
         this._localSpeechGateState = createLocalSpeechGateState();
         const dataArray = new Uint8Array(this._silenceAnalyser.fftSize);
+        const settings = getSettings();
+        const autoStop =
+          !settings.useLocalWhisper &&
+          settings.cloudTranscriptionMode === "byok" &&
+          settings.cloudTranscriptionProvider === "fonadalabs" &&
+          !getManagedTranscriptionResolution();
+        let voiced = 0;
+        let quiet = 0;
         this._silenceInterval = setInterval(() => {
           // A stalled context reads flat silence; recording no windows fails the gate open.
           if (this._silenceCtx?.state !== "running") return;
@@ -2205,6 +2213,18 @@ class AudioManager {
           }
           const rms = Math.sqrt(sum / dataArray.length);
           recordLocalSpeechWindow(this._localSpeechGateState, rms, peak);
+          if (
+            !autoStop ||
+            !this.isRecording ||
+            !this.mediaRecorder?.stream?.getAudioTracks()[0]?.enabled
+          )
+            return;
+          if (rms > 0.015) {
+            voiced++;
+            quiet = 0;
+          } else if (++quiet >= 12 && voiced >= 3) {
+            this.stopRecording();
+          }
         }, 100);
       } catch (e) {
         logger.warn("Audio level gate setup failed, skipping", { error: e.message }, "audio");
@@ -3489,6 +3509,7 @@ class AudioManager {
       sarvam: ["sarvamApiKey"],
       zoom: ["zoomScribeApiKey"],
       openai: ["openaiApiKey"],
+      fonadalabs: ["fonadalabsApiKey"],
     }[provider] || ["openaiApiKey"];
     if (typeof settingsStoreModule.waitForSecretPublication === "function") {
       await Promise.all(
@@ -3659,6 +3680,14 @@ class AudioManager {
         );
         err.code = "API_KEY_MISSING";
         err.messageKey = "hooks.audioRecording.errorDescriptions.providerKeyMissing";
+        throw err;
+      }
+    } else if (provider === "fonadalabs") {
+      apiKey = s.fonadalabsApiKey;
+      if (!apiKey?.trim()) apiKey = await window.electronAPI.getFonadalabsKey?.();
+      if (!apiKey?.trim()) {
+        const err = new Error("FonadaLabs API key not found. Please set it in the Control Panel.");
+        err.code = "API_KEY_MISSING";
         throw err;
       }
     } else if (provider === "openrouter") {
@@ -5365,11 +5394,10 @@ class AudioManager {
         };
       }
 
-      // Some Custom endpoints decode the upload and reject anything that isn't
-      // WAV/MP3/FLAC (Azure MAI-Transcribe via OpenRouter, for one), which
-      // Chromium's WebM/Opus recordings always are. Re-encode for those rather
-      // than failing the dictation; a conversion failure falls through to the
-      // original bytes so this can only widen what works.
+      // Some Custom endpoints and FonadaLabs reject Chromium's WebM/Opus
+      // microphone recordings. Re-encode those to WAV before upload. FonadaLabs
+      // cannot decode the original WebM, so a failed conversion must stop here
+      // instead of sending bytes known to fail upstream.
       let uploadAudio = optimizedAudio;
       if (needsWavConversion(provider, optimizedAudio.type, optimizedAudio.size)) {
         try {
@@ -5390,6 +5418,11 @@ class AudioManager {
             "transcription"
           );
         } catch (conversionError) {
+          if (route.provider === "fonadalabs") {
+            throw new Error(
+              `Could not convert microphone recording to WAV for FonadaLabs: ${conversionError?.message || "audio conversion failed"}`
+            );
+          }
           logger.warn(
             "WAV re-encode failed; uploading original container",
             { error: conversionError?.message, type: optimizedAudio.type },
@@ -5419,9 +5452,17 @@ class AudioManager {
       );
 
       formData.append("file", uploadAudio, `audio.${extension}`);
-      formData.append("model", model);
+      const fonada = route.provider === "fonadalabs";
+      // FonadaLabs V3 requires an explicit language code. Its V3 endpoint
+      // does not accept the UI's generic `auto` value.
+      if (fonada)
+        formData.append(
+          "language_id",
+          route.language && route.language !== "auto" ? route.language : "hi"
+        );
+      else formData.append("model", model);
 
-      if (route.language && model !== HOSTED_STT_MODEL) {
+      if (!fonada && route.language && model !== HOSTED_STT_MODEL) {
         formData.append("language", route.language);
       }
 
@@ -5431,10 +5472,12 @@ class AudioManager {
         route.provider === "self-hosted" ||
         route.provider === "custom";
       const promptRouteKey = `${endpoint}\0${model ?? ""}`;
-      // OpenRouter drops `prompt`, Parakeet / Hosted STT reject or ignore it,
+      // FonadaLabs does not use this prompt. OpenRouter drops `prompt`,
+      // Parakeet / Hosted STT reject or ignore it,
       // and a self-hosted endpoint that already rejected `prompt` this session
       // stays prompt-free — in every case nothing can echo the dictionary back.
       let sendsDictionary =
+        !fonada &&
         model !== HOSTED_STT_MODEL &&
         dictionaryReachesTranscriptionModel(endpoint, { model }) &&
         !(selfHostedRoute && this._promptUnsupportedRoutes?.has(promptRouteKey));

@@ -3655,6 +3655,7 @@ declare global {
         keyterms?: string[];
       }) => Promise<ProxyTranscriptionResult>;
 
+      getFonadalabsKey: () => Promise<string | null>;
       getSarvamKey: () => Promise<string | null>;
       saveSarvamKey: (key: string) => Promise<SecretSaveResult>;
       proxySarvamTranscription: (data: {
